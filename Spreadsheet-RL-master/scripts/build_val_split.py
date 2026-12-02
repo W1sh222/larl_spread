@@ -3,11 +3,11 @@
 
 用法:
   # 生成 128 条验证集（默认 seed=42，与 data.seed 一致）
-  python scripts/build_val_split.py --test data/test_hermes.parquet \
-      --out data/val_128_seed42.parquet --n 128 --seed 42
+  python scripts/build_val_split.py --test /remote-home/share/yichengfu/data/test_hermes.parquet \
+      --out /remote-home/share/yichengfu/data/val_128_seed42.parquet --n 128 --seed 42
 
   # 审计已有验证集：是否 test 子集、与训练集是否重叠、分层构成
-  python scripts/build_val_split.py --check data/debug_val_64.parquet
+  python scripts/build_val_split.py --check /remote-home/share/yichengfu/data/debug_val_64.parquet
 
 分层键: answer_position 单/多区域 × prompt 长度三分位。
 产出除 parquet 外，还会写一份 <out>.manifest.json，记录 seed、源文件 sha256、
@@ -95,7 +95,7 @@ def main() -> int:
     if args.check:
         val = pd.read_parquet(args.check)
         describe(val, "val")
-        test_path = args.test or "data/test_hermes.parquet"
+        test_path = args.test or "/remote-home/share/yichengfu/data/test_hermes.parquet"
         test_df = pd.read_parquet(test_path)
         tv, tt = set(prompt_hash(val)), set(prompt_hash(test_df))
         print(f"val 是否为 test 子集: {'是' if tv <= tt else '否'}（{len(tv - tt)} 条不在 test 中）")

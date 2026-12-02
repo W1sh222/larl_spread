@@ -85,6 +85,25 @@ def _get_excel_reap_on_start() -> bool:
     return value.strip().lower() not in {"0", "false", "no", "off"}
 
 
+def _get_excel_orphan_reap_interval_s() -> float:
+    """运行期间周期清理孤儿 EXCEL.EXE 的间隔（秒）；<=0 表示关闭。
+
+    卡死或被杀的 worker 会留下父进程已退出的 Excel，占住 COM 通道，使后续
+    replacement.start() 反复失败。仅在池启动/重启失败时清理一次不够，长时间
+    运行需要周期兜底。只清理父进程已死的实例，不会误伤存活 worker 的 Excel。
+    """
+    value = os.environ.get("REWARD_API_EXCEL_ORPHAN_REAP_INTERVAL_S")
+    if value is None or not value.strip():
+        return 300.0
+    try:
+        seconds = float(value)
+    except ValueError:
+        return 300.0
+    if not math.isfinite(seconds) or seconds <= 0:
+        return 0.0
+    return max(30.0, seconds)
+
+
 def _get_windows_excel_recycle_jobs() -> int:
     value = os.environ.get("REWARD_API_WINDOWS_EXCEL_RECYCLE_JOBS")
     if value is None or not value.strip():
@@ -507,6 +526,8 @@ class ExcelWorkerPool:
         self._recycle_private_mb = _get_windows_excel_recycle_private_mb()
         self._recycle_jobs = _get_windows_excel_recycle_jobs()
         self._status_health_cache: dict[ExcelWorkerProcess, tuple[float, bool]] = {}
+        self._reap_interval_s = _get_excel_orphan_reap_interval_s()
+        self._reap_task: asyncio.Task[None] | None = None
 
     @property
     def size(self) -> int:
@@ -528,6 +549,7 @@ class ExcelWorkerPool:
             "available_instances": self._available.qsize(),
             "restart_pending": sum(1 for task in self._restart_tasks.values() if not task.done()),
             "recycle_pending": sum(1 for task in self._recycle_tasks.values() if not task.done()),
+            "orphan_reap_interval_s": self._reap_interval_s,
         }
 
     @staticmethod
@@ -732,6 +754,7 @@ class ExcelWorkerPool:
                     f"retrying in background: {_format_exception(exc)}"
                 )
                 self._schedule_restart(idx, expected=worker)
+            self._start_periodic_reap()
         except asyncio.CancelledError:
             for task in start_tasks:
                 task.cancel()
@@ -756,6 +779,11 @@ class ExcelWorkerPool:
     async def shutdown(self, *, force: bool = False) -> None:
         self._closing = True
         cancel_requested = False
+
+        if self._reap_task is not None:
+            self._reap_task.cancel()
+            await asyncio.gather(self._reap_task, return_exceptions=True)
+            self._reap_task = None
 
         async def _await_shutdown_step(awaitable) -> None:
             nonlocal cancel_requested
@@ -816,6 +844,33 @@ class ExcelWorkerPool:
             return
         task = asyncio.create_task(self._recycle_slot(idx, expected=expected, reason=reason))
         self._recycle_tasks[idx] = task
+
+    def _start_periodic_reap(self) -> None:
+        if self._reap_interval_s <= 0:
+            return
+        if Platform(self._platform) is not Platform.WINDOWS:
+            return
+        if self._reap_task is not None and not self._reap_task.done():
+            return
+        self._reap_task = asyncio.create_task(self._periodic_reap())
+        logger.info(
+            f"[excel_pool] periodic orphan Excel reap enabled "
+            f"(interval={self._reap_interval_s:.0f}s)"
+        )
+
+    async def _periodic_reap(self) -> None:
+        while not self._closing:
+            await asyncio.sleep(self._reap_interval_s)
+            if self._closing:
+                return
+            try:
+                await self._reap_orphan_excel(reason="periodic")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"[excel_pool] periodic orphan Excel reap failed: {_format_exception(exc)}"
+                )
 
     async def _reap_orphan_excel(self, *, reason: str) -> int:
         """清理父进程已退出的孤儿 EXCEL.EXE 进程。

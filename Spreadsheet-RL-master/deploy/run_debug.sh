@@ -32,7 +32,7 @@ N_SAMPLE=${N_SAMPLE:-4}             # debug 用 n=4 省时间；正式跑 n=8
 # val 集 / mini_batch 可调：gate 求快时用小 val 子集 + 小 batch 加速，
 # update_actor 的 OOM 代表性由 ppo_max_token_len_per_gpu(dynamic_bsz 单 micro-batch token 上限)
 # 决定，与 train_batch_size 无关 → 小 batch 仍能验证 OOM。
-VAL_FILES=${VAL_FILES:-$REPO/data/debug_val_300.parquet}
+VAL_FILES=${VAL_FILES:-/remote-home/share/yichengfu/data/debug_val_300.parquet}
 VAL_BATCH_SIZE=${VAL_BATCH_SIZE:-300}
 PPO_MINI_BATCH=${PPO_MINI_BATCH:-64}
 # 省显存：去 padding（变长注意力，最大杠杆）。

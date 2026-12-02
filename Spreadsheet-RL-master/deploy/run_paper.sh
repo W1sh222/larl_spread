@@ -13,6 +13,17 @@ REPO=${REPO:-/remote-home/yichengfu/larl/Spreadsheet-RL-master}
 EXP=${EXP_NAME:-fullparam-4b-32x16-paper}
 CKPT_ROOT=${CKPT_ROOT:-/remote-home/share/yichengfu/checkpoints}
 
+# 训练规模与续训：默认从头跑 60 步，可被环境变量覆盖
+TOTAL_STEPS=${TOTAL_STEPS:-60}
+SAVE_FREQ=${SAVE_FREQ:-2}
+TEST_FREQ=${TEST_FREQ:--1}
+RESUME_DIR=${RESUME_DIR:-}
+RESUME_ARGS=(trainer.resume_mode=disable)
+if [ -n "$RESUME_DIR" ]; then
+  [ -f "$RESUME_DIR/data.pt" ] || { echo "错误：$RESUME_DIR 不是完整 checkpoint（缺 data.pt）"; exit 1; }
+  RESUME_ARGS=(trainer.resume_mode=resume_path trainer.resume_from_path="$RESUME_DIR")
+fi
+
 cd "$REPO"
 env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-4,5,6,7} \
   MODEL_PATH=/remote-home/yichengfu/models/Qwen3-4B-Thinking-2507 \
@@ -23,8 +34,8 @@ env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-4,5,6,7} \
   ENABLE_THINKING=False BUCKET_MB=4096 ENFORCE_EAGER=True \
   REMOVE_PADDING=True USE_FUSED_KERNELS=True FUSED_BACKEND=torch \
   bash deploy/run_grpo.sh \
-    data.train_files="$REPO/data/train_hermes.parquet" \
-    data.val_files="$REPO/data/val_300_seed42.parquet" \
+    data.train_files="/remote-home/share/yichengfu/data/train_hermes.parquet" \
+    data.val_files="/remote-home/share/yichengfu/data/val_300_seed42.parquet" \
     data.train_batch_size=32 \
     data.val_batch_size=64 \
     data.seed=42 \
@@ -44,10 +55,11 @@ env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-4,5,6,7} \
     actor_rollout_ref.rollout.top_k=20 \
     actor_rollout_ref.rollout.multi_turn.max_assistant_turns=20 \
     actor_rollout_ref.rollout.multi_turn.max_user_turns=20 \
-    trainer.total_training_steps=60 \
-    trainer.save_freq=2 \
-    trainer.test_freq=4 \
-    trainer.val_before_train=True \
+    trainer.total_training_steps=$TOTAL_STEPS \
+    trainer.save_freq=$SAVE_FREQ \
+    trainer.test_freq=$TEST_FREQ \
+    trainer.val_before_train=${VAL_BEFORE_TRAIN:-False} \
+    "${RESUME_ARGS[@]}" \
     trainer.experiment_name="$EXP" \
     trainer.default_local_dir="$CKPT_ROOT/spreadsheet-rl/$EXP" \
     trainer.rollout_data_dir="$REPO/rollout_data/spreadsheet-rl/$EXP" \

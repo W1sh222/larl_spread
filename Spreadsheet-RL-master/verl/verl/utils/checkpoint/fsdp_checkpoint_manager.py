@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import json
 import logging
 import os
+import time
 import warnings
+import zipfile
 from dataclasses import asdict, dataclass
 from typing import Optional
 
@@ -40,6 +43,60 @@ from .checkpoint_manager import BaseCheckpointManager
 # Setup logging
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "INFO"))
+
+
+def _atomic_torch_save(obj, path: str, *, retries: int = 3, backoff_s: float = 30.0) -> None:
+    """内存打包 -> 校验写盘 -> 原子改名。
+
+    共享盘上 torch.save 直接写文件时，zip 收尾的 write_end_of_file 会偶发
+    "unexpected pos ... vs ..."（写盘位置记账不一致），且重试同样失败。
+    改为先在内存完成 zip 打包，再用普通文件写入 + fsync，并用 zipfile 校验
+    结构与 CRC，最后原子 rename。失败不会留下半截 checkpoint；若校验不过则
+    重试（换新的临时文件）。
+    """
+    tmp_path = f"{path}.tmp-{os.getpid()}"
+    last_exc = None
+    for attempt in range(1, retries + 1):
+        try:
+            buf = io.BytesIO()
+            torch.save(obj, buf)
+            view = buf.getbuffer()
+            try:
+                with open(tmp_path, "wb") as f:
+                    f.write(view)
+                    f.flush()
+                    os.fsync(f.fileno())
+            finally:
+                view.release()
+                buf.close()
+
+            if not zipfile.is_zipfile(tmp_path):
+                raise RuntimeError(f"checkpoint is not a valid zip: {tmp_path}")
+            with zipfile.ZipFile(tmp_path) as zf:
+                bad_member = zf.testzip()
+            if bad_member is not None:
+                raise RuntimeError(f"corrupt zip member {bad_member} in {tmp_path}")
+
+            os.replace(tmp_path, path)
+            return
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            if attempt < retries:
+                logger.warning(
+                    "torch.save failed for %s (attempt %d/%d): %s; retrying in %.0fs",
+                    path,
+                    attempt,
+                    retries,
+                    exc,
+                    backoff_s * attempt,
+                )
+                time.sleep(backoff_s * attempt)
+    raise last_exc
 
 
 @dataclass
@@ -281,12 +338,12 @@ class FSDPCheckpointManager(BaseCheckpointManager):
 
                 if self.should_save_model:
                     model_state_dict = self._get_model_state_dict_for_save()
-                    torch.save(model_state_dict, model_path)
+                    _atomic_torch_save(model_state_dict, model_path)
                     log_with_rank(f"Saved model to {os.path.abspath(model_path)}", rank=self.rank, logger=logger)
 
                 if self.should_save_optimizer:
                     optimizer_state_dict = self.optimizer.state_dict()
-                    torch.save(optimizer_state_dict, optim_path)
+                    _atomic_torch_save(optimizer_state_dict, optim_path)
                     log_with_rank(f"Saved optim to {os.path.abspath(optim_path)}", rank=self.rank, logger=logger)
 
                 if self.should_save_extra:
@@ -295,7 +352,7 @@ class FSDPCheckpointManager(BaseCheckpointManager):
                         "lr_scheduler": lr_scheduler_state_dict,
                         "rng": self.get_rng_state(),
                     }
-                    torch.save(extra_state_dict, extra_path)
+                    _atomic_torch_save(extra_state_dict, extra_path)
                     log_with_rank(f"Saved extra_state to {os.path.abspath(extra_path)}", rank=self.rank, logger=logger)
 
         if self.rank == 0:

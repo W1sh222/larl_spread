@@ -21,6 +21,9 @@ $env:REWARD_API_MAX_QUEUE_SIZE = '256'
 $env:REWARD_API_MAX_INFLIGHT_UPLOADS = '8'
 $env:REWARD_API_STALE_QUEUED_S = '600'
 $env:REWARD_API_WORKER_TIMEOUT_S = '240'
+# 运行期间每 5 分钟清理父进程已退出的孤儿 EXCEL.EXE（0 表示关闭）。
+# 只杀父进程已死的实例，不会误伤存活 worker 正在用的 Excel。
+$env:REWARD_API_EXCEL_ORPHAN_REAP_INTERVAL_S = '300'
 
 Set-Location "$root\reward"
 & "$root\reward\.venv\Scripts\python.exe" -m async_reward_api --platform windows --host 0.0.0.0 --port 5000 --workers 1 --instance-per-worker 4 *>> "$root\reward_api.log"
