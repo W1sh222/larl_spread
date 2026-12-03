@@ -67,7 +67,10 @@ start_training(){
   local lg="$LOG_DIR/paper_step${n}_$(date +%Y%m%d_%H%M%S).outer.log"
   ( cd "$REPO" && RESUME_DIR="$CK/global_step_$n" VAL_BEFORE_TRAIN=False \
       TOTAL_STEPS="$TOTAL_STEPS" SAVE_FREQ="$SAVE_FREQ" TEST_FREQ="$TEST_FREQ" \
-      setsid nohup bash deploy/run_paper.sh > "$lg" 2>&1 < /dev/null & )
+      SPREADSHEET_RL_REWARD_MAX_CONCURRENT="${REWARD_CONC:-2}" \
+      SHEET_ARENA_RECALC_MAX_CONCURRENT="${RECALC_CONC:-2}" \
+      ACTOR_MAX_TOKEN_LEN="${ACTOR_MAX_TOKEN_LEN:-29696}" \
+      setsid nohup bash deploy/run_paper.sh ${PAPER_EXTRA_ARGS:-} > "$lg" 2>&1 < /dev/null & )
   log "已从 global_step_$n 续训，日志: $lg"
 }
 
@@ -96,7 +99,7 @@ while true; do
   log "检测到 global_step_$next 完整保存，暂停训练做 300 条评估"
   cleanup_procs
   evlog="$LOG_DIR/eval_step${next}_300_auto.log"
-  ( cd "$REPO" && timeout 7200 env SPREADSHEET_RL_REWARD_MAX_CONCURRENT=4 \
+  ( cd "$REPO" && timeout 7200 env SPREADSHEET_RL_REWARD_MAX_CONCURRENT="${EVAL_REWARD_CONC:-2}" SHEET_ARENA_RECALC_MAX_CONCURRENT="${EVAL_REWARD_CONC:-2}" \
       bash deploy/eval_ckpt.sh "$CK/global_step_$next" "$VALF" "eval-step${next}-300" 64 ) > "$evlog" 2>&1
   rc=$?
   acc=$(grep -oE "val-core/sheet_arena/acc/mean@1:[0-9.]+" "$evlog" 2>/dev/null | tail -1)

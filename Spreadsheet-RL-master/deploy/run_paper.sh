@@ -30,7 +30,7 @@ env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-4,5,6,7} \
   NGPUS=4 GEN_TP=1 GMU=${GMU:-0.6} \
   ATTN_IMPL=sdpa \
   MAX_PROMPT_LEN=4096 MAX_RESP_LEN=24576 MAX_MODEL_LEN=28672 \
-  ACTOR_MAX_TOKEN_LEN=29696 LOGPROB_MAX_TOKEN_LEN=65536 \
+  ACTOR_MAX_TOKEN_LEN=${ACTOR_MAX_TOKEN_LEN:-29696} LOGPROB_MAX_TOKEN_LEN=65536 \
   ENABLE_THINKING=False BUCKET_MB=4096 ENFORCE_EAGER=True \
   REMOVE_PADDING=True USE_FUSED_KERNELS=True FUSED_BACKEND=torch \
   bash deploy/run_grpo.sh \
@@ -63,4 +63,5 @@ env CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-4,5,6,7} \
     trainer.experiment_name="$EXP" \
     trainer.default_local_dir="$CKPT_ROOT/spreadsheet-rl/$EXP" \
     trainer.rollout_data_dir="$REPO/rollout_data/spreadsheet-rl/$EXP" \
-    trainer.validation_data_dir="$REPO/validation_data/spreadsheet-rl/$EXP"
+    trainer.validation_data_dir="$REPO/validation_data/spreadsheet-rl/$EXP" \
+    "$@"
