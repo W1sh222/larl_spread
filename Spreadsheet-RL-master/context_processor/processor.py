@@ -93,7 +93,7 @@ def select_context(items: list[dict], budget: int, threshold: float) -> dict:
     forks, traces = build_forks(items, threshold)
     selected = forks[:budget]
     total = sum(len(value) for value in traces.values())
-    return {"schema_version": 1, "method": "fork-aware-context-processor", "rollouts": len(items), "raw_steps": total, "selected_forks": len(selected), "compression_ratio": len(selected) / max(1, total), "evidence": selected}
+    return {"schema_version": 1, "method": "fork-aware-context-processor", "rollouts": len(items), "raw_steps": total, "selected_forks": len(selected), "compression_ratio": len(selected) / max(1, total), "forks": forks, "evidence": selected}
 
 
 def main():
