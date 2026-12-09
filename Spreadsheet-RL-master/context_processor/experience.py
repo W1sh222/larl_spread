@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from .processor import build_forks, load_rollouts, steps
+from .processor import build_forks, load_rollouts, signature, steps
 
 
 def _full(items):
@@ -22,18 +22,31 @@ def _full(items):
 
 
 def _fork_aware(items, budget, threshold):
-    forks, _ = build_forks(items, threshold)
+    forks, traces = build_forks(items, threshold)
     selected = forks[:budget]
-    by_task = {}
+    by_task, uid_to_item = {}, {}
     for i, item in enumerate(items):
+        uid = str(item.get("uid", item.get("id", i)))
         task = str(item.get("task_id", item.get("task", item.get("uid", item.get("id", i)))))
-        by_task.setdefault(task, []).append(item)
+        by_task.setdefault(task, []).append(uid)
+        uid_to_item[uid] = item
+    sig_cache = {uid: [signature(s["action"]) for s in trace] for uid, trace in traces.items()}
     evidence = []
     for fork in selected:
-        task_items = by_task.get(fork["task_id"], [])
-        representative = task_items[0] if task_items else {}
-        trace = steps(representative)
         depth = int(fork["depth"])
+        target = fork["branch_a"] if fork["preferred_branch"] == "a" else fork["branch_b"]
+        # 修正：原实现固定取 task_items[0]，其轨迹可能并未走该分叉分支，
+        # 导致 evidence 文本与 branch_a/branch_b 统计不一致。这里优先选深度处
+        # 签名等于 preferred_branch 的那条 rollout 作为证据来源。
+        rep_uid = next(
+            (uid for uid in by_task.get(fork["task_id"], [])
+             if len(sig_cache.get(uid, [])) > depth and sig_cache[uid][depth] == target),
+            None,
+        )
+        if rep_uid is None:
+            rep_uid = next(iter(by_task.get(fork["task_id"], [])), None)
+        representative = uid_to_item.get(rep_uid, {})
+        trace = steps(representative)
         plan = trace[: min(2, len(trace))]
         local = trace[max(0, depth - 2): depth + 2]
         evidence.append({
