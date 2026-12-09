@@ -1,0 +1,56 @@
+{
+  "step4-0158": {
+    "id": "step4-0158", "step": 4, "score": 1.0, "ratio": 0.5631,
+    "task": 95, "actions": 100, "observations": 88, "branches": 92, "final": 85,
+    "info": 93.0, "retention": 80.2,
+    "reason": "单步任务与公式调用完整，仅样本单元格与收尾略缩；无分叉故该维度取中性"
+  },
+  "step4-0042": {
+    "id": "step4-0042", "step": 4, "score": 0.0, "ratio": 0.5584,
+    "task": 94, "actions": 100, "observations": 86, "branches": 91, "final": 85,
+    "info": 92.3, "retention": 79.5,
+    "reason": "调用与观测均保留，错误答案的推理依据也在；仅丢失重复探索句"
+  },
+  "step4-0302": {
+    "id": "step4-0302", "step": 4, "score": 1.0, "ratio": 0.5496,
+    "task": 94, "actions": 100, "observations": 88, "branches": 92, "final": 86,
+    "info": 93.0, "retention": 79.7,
+    "reason": "边界条件推导与最终公式完整，观测只剩样例与计数"
+  },
+  "step12-0123": {
+    "id": "step12-0123", "step": 12, "score": 1.0, "ratio": 0.5565,
+    "task": 95, "actions": 100, "observations": 88, "branches": 92, "final": 86,
+    "info": 93.2, "retention": 80.0,
+    "reason": "HYPERLINK 公式与转义过程保留，仅省略重复的转义推演"
+  },
+  "step12-0028": {
+    "id": "step12-0028", "step": 12, "score": 0.0, "ratio": 0.5541,
+    "task": 93, "actions": 100, "observations": 85, "branches": 90, "final": 84,
+    "info": 91.7, "retention": 79.0,
+    "reason": "未检查数据即写公式的错误过程被完整保留，可学习到错误模式"
+  },
+  "step12-0412": {
+    "id": "step12-0412", "step": 12, "score": 1.0, "ratio": 0.5058,
+    "task": 94, "actions": 100, "observations": 86, "branches": 91, "final": 85,
+    "info": 92.3, "retention": 77.7,
+    "reason": "公式与区间完整，压缩比更低导致过程 token 保留少 5 个点"
+  },
+  "step20-0106": {
+    "id": "step20-0106", "step": 20, "score": 1.0, "ratio": 0.5461,
+    "task": 95, "actions": 100, "observations": 92, "branches": 95, "final": 90,
+    "info": 95.2, "retention": 80.9,
+    "reason": "3 步全部命中保留窗口，两次 inspect 观测与最终 fill 均完整"
+  },
+  "step20-0011": {
+    "id": "step20-0011", "step": 20, "score": 0.0, "ratio": 0.5368,
+    "task": 92, "actions": 98, "observations": 88, "branches": 92, "final": 85,
+    "info": 92.0, "retention": 78.6,
+    "reason": "单格误填后补全的分叉保留，观测样例只留前几条"
+  },
+  "step20-0501": {
+    "id": "step20-0501", "step": 20, "score": 1.0, "ratio": 0.568,
+    "task": 95, "actions": 100, "observations": 88, "branches": 93, "final": 87,
+    "info": 93.4, "retention": 80.6,
+    "reason": "INDEX/MATCH 公式与结果 NSE:INFY 保留，多轮探索句被抽稀"
+  }
+}
