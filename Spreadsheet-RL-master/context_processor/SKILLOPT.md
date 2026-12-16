@@ -25,6 +25,10 @@ python -m context_processor.skillopt_slow propose \
 ```
 
 每组 16 条有效轨迹全部进入反思，较长的输入分块，之后按任务和结果类别合并。
+单条轨迹超过 `--chunk-chars` 时按动作分组切分成多片（每片重复轨迹头并标注 `part=i/n`），
+不会因证据过长中止；只有单个动作自身超限时才截断该动作的观测并标注截断长度。
+优化器输出不是严格 JSON 时会重试 3 次，并从解释文字或代码围栏中提取第一个完整 JSON 对象；
+字段超长按上限截断而不是报错。
 默认使用完整的 **已保存** 轨迹，旧文件的工具观察曾被截到 1200 字符，当时也没有单独存 plan。
 新采集会保留首轮 plan（API 返回时）和完整工具观察。`--evidence fork` 是压缩对照，
 保留匹配分支的原始动作、观察及最多前三个动作，找不到关键分叉时回退到完整轨迹。
@@ -56,6 +60,8 @@ python -m context_processor.skillopt_slow propose \
 ## 独立选择集门控
 
 对同一份不参与反思的 selection parquet，实际执行两版 skill 并送 Excel 奖励服务判分。
+默认按 `--gate-seed 42` 从 selection 集抽 **50 条**（`--gate-samples`，0=全量）真跑，
+抽中的任务 id 与两个 seed 一起写进 `gate.json`，便于复现。
 仅当候选多通过至少一题时接收，同分回滚。未判定、缺任务或重复任务都会中止。
 测试集另留，不作为 selection parquet。正式数据使用不同题目并保留完整任务文件。
 
