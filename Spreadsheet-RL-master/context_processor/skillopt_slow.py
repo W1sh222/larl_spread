@@ -142,23 +142,26 @@ TRUNC = "…[truncated {} chars]"
 
 
 def _row_pieces(row, limit):
-    """单条轨迹超出预算时按动作分组切分（分组反思），而不是丢弃证据或中止。"""
+    """单条轨迹超出预算时按动作分组切分（分组反思），返回 (pieces, stats)。"""
     head = {"uid": row["uid"], "plan": row.get("plan", ""),
             "score": row["score"], "final_answer": row.get("final_answer", "")}
     steps = [{"action": s.get("action", ""), "observation": s.get("observation", "")}
              for s in (row.get("steps") or [])]
     whole = brief_json(dict(head, steps=steps))
     if len(whole) <= limit:
-        return [whole]
+        return [whole], {"split": 0, "truncated_steps": 0, "dropped_chars": 0}
+    stats = {"split": 1, "truncated_steps": 0, "dropped_chars": 0}
     budget = max(2000, limit - len(brief_json(dict(head, part="99/99", steps=[]))) - 2)
     groups, current, size = [], [], 0
     for step in steps:
         text = brief_json(step)
         if len(text) > budget:
             keep = max(200, budget - 160)
+            dropped = len(step["observation"]) - keep
+            stats["truncated_steps"] += 1
+            stats["dropped_chars"] += dropped
             step = {"action": step["action"][:200],
-                    "observation": step["observation"][:keep]
-                    + TRUNC.format(len(step["observation"]) - keep)}
+                    "observation": step["observation"][:keep] + TRUNC.format(dropped)}
             text = brief_json(step)
         if current and size + len(text) + 1 > budget:
             groups.append(current)
@@ -167,16 +170,22 @@ def _row_pieces(row, limit):
         size += len(text) + 1
     if current or not groups:
         groups.append(current)
-    return [brief_json(dict(head, part=f"{i}/{len(groups)}", steps=group))
-            for i, group in enumerate(groups, 1)]
+    return ([brief_json(dict(head, part=f"{i}/{len(groups)}", steps=group))
+             for i, group in enumerate(groups, 1)], stats)
 
 
 def evidence_pieces(rows, mode, limit):
+    stats = {"rollouts": len(rows), "pieces": 0,
+             "split": 0, "truncated_steps": 0, "dropped_chars": 0}
     if mode == "full":
         pieces = []
         for row in rows:
-            pieces.extend(_row_pieces(row, limit))
-        return pieces
+            row_pieces, row_stats = _row_pieces(row, limit)
+            pieces.extend(row_pieces)
+            for key in ("split", "truncated_steps", "dropped_chars"):
+                stats[key] += row_stats[key]
+        stats["pieces"] = len(pieces)
+        return pieces, stats
 
     from .processor import build_forks
 
@@ -199,7 +208,10 @@ def evidence_pieces(rows, mode, limit):
                           for s in (example.get("steps") or [])[max(0, depth - 3):depth + 1]],
             }
         evidence.append(brief_json({"depth": depth, "score": fork["score"], "branches": branches}))
-    return evidence or evidence_pieces(rows, "full", limit)
+    if not evidence:
+        return evidence_pieces(rows, "full", limit)
+    stats["pieces"] = len(evidence)
+    return evidence, stats
 
 
 def _hard_split(piece, limit):
@@ -275,12 +287,17 @@ def call_json(chat, instruction, payload, fields, attempts=3):
 
 def reflect(chat, args, skill, old_skill, old, current, memory):
     reports = []
+    evidence_stats = {"rollouts": 0, "pieces": 0, "split": 0,
+                      "truncated_steps": 0, "dropped_chars": 0}
     for tid, rows in sorted(current.items()):
         notes = {}
         sides = [("current", rows)]
         if old:
             sides.insert(0, ("previous", old[tid]))
         for side, records in sides:
+            pieces, estats = evidence_pieces(records, args.evidence, args.chunk_chars)
+            for key in ("rollouts", "pieces", "split", "truncated_steps", "dropped_chars"):
+                evidence_stats[key] += estats.get(key, 0)
             notes[side] = [
                 call_json(chat, "Analyze successful and failed spreadsheet attempts. "
                           "Identify concrete actions, preconditions, failure modes and counterexamples. "
@@ -289,15 +306,14 @@ def reflect(chat, args, skill, old_skill, old, current, memory):
                            "skill": old_skill if side == "previous" else skill,
                            "optimizer_memory": memory, "rollout_evidence": chunk},
                           {"notes": 900})["notes"]
-                for chunk in chunks(evidence_pieces(records, args.evidence, args.chunk_chars),
-                                    args.chunk_chars)
+                for chunk in chunks(pieces, args.chunk_chars)
             ]
         reports.append({"task_id": tid, "current": rate(rows),
                         "previous": rate(old[tid]) if old else None,
                         "category": category(old[tid], rows) if old else "bootstrap",
                         "evidence": notes})
         print(f"[reflect] {len(reports)}/{len(current)} task groups", flush=True)
-    return reports
+    return reports, evidence_stats
 
 
 def api_key():
@@ -336,7 +352,10 @@ def prepare(args):
     memory = args.meta_skill.read_text(encoding="utf-8") if args.meta_skill else ""
     args.out.mkdir(parents=True)
     write_json(args.out / "evidence_audit.json", overview)
-    reports = reflect(chat, args, skill, old_skill, old, current, memory)
+    reports, evidence_stats = reflect(chat, args, skill, old_skill, old, current, memory)
+    print(f"[evidence] 轨迹 {evidence_stats['rollouts']} 条 → {evidence_stats['pieces']} 片，"
+          f"因超长分组 {evidence_stats['split']} 条，截断 {evidence_stats['truncated_steps']} 步，"
+          f"丢弃 {evidence_stats['dropped_chars']:,} 字符", flush=True)
     write_json(args.out / "reflection.json", reports)
     grouped = defaultdict(list)
     for report in reports:
@@ -374,6 +393,7 @@ def prepare(args):
     write(args.out / "current_skill.md", skill)
     write(args.out / "candidate_skill.md", candidate)
     write_json(args.out / "proposal.json", dict(overview, optimizer_model=args.optimizer_model,
+                                              evidence_stats=evidence_stats,
                                               candidate_skill=digest(candidate)))
 
 
