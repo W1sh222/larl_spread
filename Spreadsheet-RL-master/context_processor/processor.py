@@ -46,7 +46,7 @@ def load_rollouts(path: str) -> list[dict]:
     return data.get("rollouts", data.get("results", [])) if isinstance(data, dict) else data
 
 
-def build_forks(items: list[dict], threshold: float = 0.85):
+def build_forks(items: list[dict], threshold: float = 0.85, *, include_uids: bool = False):
     groups, traces, labels = defaultdict(list), {}, {}
     for i, item in enumerate(items):
         uid = str(item.get("uid", item.get("id", i)))
@@ -83,6 +83,8 @@ def build_forks(items: list[dict], threshold: float = 0.85):
                             continue
                         score = gap * math.log1p(min(na, nb)) * (1 + 0.05 * node["depth"])
                         forks.append({"task_id": task, "depth": node["depth"], "score": score, "success_rate_a": pa, "success_rate_b": pb, "support_a": na, "support_b": nb, "prefix": prefix[-4:], "branch_a": ca["signature"], "branch_b": cb["signature"], "preferred_branch": "a" if pa >= pb else "b"})
+                        if include_uids:
+                            forks[-1].update(uids_a=list(ca["visits"]), uids_b=list(cb["visits"]))
             for child in node["children"]:
                 walk(child, prefix + [child["signature"]])
         walk(root, [])
