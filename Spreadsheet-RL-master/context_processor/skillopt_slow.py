@@ -332,6 +332,9 @@ def harness():
 def prepare(args):
     skill = args.current_skill.read_text(encoding="utf-8")
     old_skill, old, current, stats = load_evidence(args, skill)
+    if args.pair and digest(old_skill) == digest(skill):
+        print("[slow] 两版 skill 哈希相同，跳过慢更新", flush=True)
+        return
     match = protected(skill)
     overview = {
         "mode": "slow" if old else "bootstrap",
@@ -442,13 +445,30 @@ def collect(args):
 
 
 def checked_selection(path, tasks):
-    records = read_rows(path)
+    records = {row["id"]: row for row in read_rows(path)}
     ids = {task["id"] for task in tasks}
-    if len(records) != len(ids) or {row["id"] for row in records} != ids:
+    if records.keys() != ids:
         raise ValueError("Selection results are incomplete or duplicated")
-    if any(row["status"] != "done" or row.get("reward") not in (0, 1) for row in records):
+    if any(row["status"] != "done" or row.get("reward") not in (0, 1) for row in records.values()):
         raise ValueError("Selection has invalid Excel results; no skill accepted")
-    return sum(row["reward"] for row in records)
+    return sum(row["reward"] for row in records.values())
+
+
+def gate_run_directory(root, current, candidate, protocol):
+    """Bind both score files to the exact skills and selection protocol."""
+    identity = {"current_skill": digest(current), "candidate_skill": digest(candidate),
+                "protocol": protocol}
+    out = root / "runs" / digest(brief_json(identity))
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = out / "provenance.json"
+    if manifest.exists():
+        if json.loads(manifest.read_text(encoding="utf-8")) != identity:
+            raise ValueError(f"Gate provenance mismatch: {manifest}")
+    else:
+        if any(out.iterdir()):
+            raise ValueError(f"Gate results lack provenance: {out}")
+        write_json(manifest, identity)
+    return out
 
 
 def gate(args):
@@ -476,16 +496,24 @@ def gate(args):
         print(f"[gate] 从 {source_tasks} 条中按 seed={args.gate_seed} 抽 {len(tasks)} 条", flush=True)
     ids = {task["id"] for task in tasks}
     chat = api.Chat(args.api_url, api_key(), args.target_model, 0)
-    args.out.mkdir(parents=True)
+    args.out = gate_run_directory(args.out, skills["current"], skills["candidate"], {
+        "selection_sha256": file_hash(args.selection_set), "task_ids": sorted(ids),
+        "target_model": args.target_model, "api_url": args.api_url,
+        "max_steps": args.max_steps, "reward_url": args.reward_url,
+        "tool_config": args.tool_config,
+    })
+    print(f"[gate] 判分目录 {args.out}", flush=True)
     api.ensure_reward_up(args.reward_url)
     api.sync_val300(tasks, args.out / "mirror", args.ssh, args.remote_root)
     scores = {}
     for side, skill in skills.items():
         path = args.out / f"{side}.jsonl"
-        ws = args.out / f"workspaces_{side}"
+        from tempfile import mkdtemp
+
+        ws = Path(mkdtemp(prefix=f"workspaces_{side}_", dir=args.out))
         tools = runtime(args, api, ws)
         api.evaluate(tasks, skill, chat, tools, ws, args.reward_url, args.max_steps,
-                     path, resume=False)
+                     path, resume=True)
         scores[side] = checked_selection(path, tasks)
     accepted = scores["candidate"] > scores["current"]
     write_json(args.out / "gate.json", {
